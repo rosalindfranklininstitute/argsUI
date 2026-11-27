@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, fields, make_dataclass
 from pathlib import Path
 from typing import Any
+import sys
 
 from .args import ArgType, add_arguments, arg_field, from_dataclass, from_field
 from .config_args import ConfigFileArgs
@@ -83,6 +84,34 @@ class ProcessArgs(ConfigFileArgs):
     )
 
 
+def make_bulk_class(args_class, input_arg_name, output_arg_name) -> type:
+    # Create a parser to parse the bulk options above and all the options in args_class, excluding input_arg_name and output_arg_name
+    flds = [(f.name, f.type, f) for f in fields(ProcessArgs)]
+    names_to_ignore = [input_arg_name, output_arg_name, *[f[0] for f in flds]]
+
+    flds.extend(
+        [
+            (f.name, f.type, f)
+            for f in fields(args_class)
+            if f.name not in names_to_ignore
+        ]
+    )
+
+    bases: list[type] = [ProcessArgs]
+
+    if not isinstance(args_class, InteractiveBase):
+        bases.append(InteractiveArgs)
+
+    name = f"{args_class.__name__}BulkArgs"
+    module_name = __name__
+    module = sys.modules[module_name]
+
+    bulk_cls = make_dataclass(name, fields=flds, bases=tuple(bases))
+    bulk_cls.__module__ = module_name
+    setattr(module, name, bulk_cls)
+    return bulk_cls
+
+
 def process_bulk(
     prog: str,
     args_class,
@@ -110,12 +139,15 @@ def process_bulk(
     if not isinstance(args_class, InteractiveBase):
         bases.append(InteractiveArgs)
 
-    bulk_cls = make_dataclass("BulkArgs", fields=flds, bases=tuple(bases))
+    bulk_cls = make_bulk_class(args_class, input_arg_name, output_arg_name)
 
     # Process all the bulk args
     bulk_prog = f"bulk_{prog}"
     partial_args = bulk_cls.parse_config(bulk_prog, args=args)  # type: ignore
-    process_args = bulk_cls.parse_interactive(  # type: ignore
+    # This is a dirty way to get the class past the process boundary: rebuild it on the other side!
+    # Not good practice, but this is the cost of using dynamic class creation AND process isolation.
+    process_args = InteractiveBase.parse_interactive.__func__(
+        (make_bulk_class, args_class, input_arg_name, output_arg_name),  # type: ignore
         bulk_prog,
         exclude=["config"],
         args=partial_args.remaining_args,

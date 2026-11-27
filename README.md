@@ -35,5 +35,5 @@ Inspired by [datargs](https://github.com/roee30/datargs.git) and [mininterface](
 
 For basic operations `argsUI` depends only on built in `dataclasses` and `argparser`. This provides the tools to use `argparser` for calling the code.
 
-This code also allows building a simple automatic GUI that presents to options. For this the optional dependency group `[gui]` can be used. It installes `pyside6`.
+This code also allows building a simple automatic GUI that presents to options. For this the optional dependency group `[gui]` can be used. It installs `pyside6`.
 

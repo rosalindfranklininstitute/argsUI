@@ -35,6 +35,30 @@ class BasicOptions(dargs.ConfigFileArgs):
     choice: EnumValue = dargs.arg_field(default=EnumValue.FIRST)
 
 
+@dataclass
+class MismatchOptions(dargs.ConfigFileArgs):
+    in_file: Path = dargs.arg_field(
+        "--input",
+        arg_type=dargs.ArgType.EXPLICIT_ONLY,
+        type=dargs.FilePathType(must_exist=False),
+        required=True,
+        default=None,
+    )
+    out_file: Path = dargs.arg_field(
+        "--output",
+        arg_type=dargs.ArgType.EXPLICIT_ONLY,
+        type=dargs.FilePathType(must_exist=False),
+        required=True,
+        default=None,
+    )
+    number: int = dargs.arg_field(default=12)
+    append: list[int] = dargs.arg_field(action="append", default_factory=list)
+    nargs: list[int] = dargs.arg_field(nargs=2, default_factory=list)
+    append_nargs: list[list[int]] = dargs.arg_field(
+        action="append", nargs=2, default_factory=list
+    )
+
+
 def process(args: BasicOptions, config: dict[str, Any]) -> None:
     with open(args.in_file, "r") as in_file:
         num = int(in_file.readline().strip())
@@ -167,28 +191,6 @@ def test_defaults(output_file):
 
 
 def test_dest_alias_mismatch(output_file):
-    @dataclass
-    class MismatchOptions(dargs.ConfigFileArgs):
-        in_file: Path = dargs.arg_field(
-            "--input",
-            arg_type=dargs.ArgType.EXPLICIT_ONLY,
-            type=dargs.FilePathType(must_exist=False),
-            required=True,
-            default=None,
-        )
-        out_file: Path = dargs.arg_field(
-            "--output",
-            arg_type=dargs.ArgType.EXPLICIT_ONLY,
-            type=dargs.FilePathType(must_exist=False),
-            required=True,
-            default=None,
-        )
-        number: int = dargs.arg_field(default=12)
-        append: list[int] = dargs.arg_field(action="append", default_factory=list)
-        nargs: list[int] = dargs.arg_field(nargs=2, default_factory=list)
-        append_nargs: list[list[int]] = dargs.arg_field(
-            action="append", nargs=2, default_factory=list
-        )
 
     assert len(list(Path(output_file[0]).iterdir())) == 5
     assert len(list(Path(output_file[1]).iterdir())) == 0

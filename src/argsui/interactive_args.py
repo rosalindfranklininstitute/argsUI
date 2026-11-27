@@ -4,12 +4,14 @@
 
 import argparse
 import copy
-import logging
 import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, cast
+import logging
+import multiprocessing as mp
+
 
 try:
     from PySide6 import QtGui, QtWidgets, QtCore
@@ -26,7 +28,6 @@ from .args import (
     MISSING_TYPE,
     Action,
     ActionList,
-    ArgType,
     add_arguments,
     arg_field,
     from_dataclass,
@@ -35,41 +36,37 @@ from .args import (
 from .dataclass_construct import build_dataclass_from_dict
 from .extra_types import DirPathType, FilePathType
 
-logger = logging.getLogger(__name__)
-
 if not imported_qt:
 
-    class InteractiveBase:
-        @classmethod
-        def parse_interactive(
-            cls,
-            prog: str,
-            exclude: list[str] = [],  # noqa: ARG003
-            args=None,
-        ) -> "InteractiveBase":
-            args = args if args is not None else sys.argv[1:]
-            interactive_parser = argparse.ArgumentParser(
-                "interactive_parser", add_help=False
-            )
-            for f in fields(cls):
-                if f.name == "interactive":
-                    action = from_field(f)
-                    assert action is not None
-                    action.add_to_parser(interactive_parser)
-                    break
-            else:
-                raise ValueError("Expected to find an interactive field on the class.")
-            interactive_args, remaining_args = interactive_parser.parse_known_args(args)
+    def parse_interactive_no_qt(
+        cls,
+        prog: str,
+        exclude: list[str] = [],  # noqa: ARG003
+        args=None,
+    ) -> "InteractiveBase":
+        args = args if args is not None else sys.argv[1:]
+        interactive_parser = argparse.ArgumentParser(
+            "interactive_parser", add_help=False
+        )
+        for f in fields(cls):
+            if f.name == "interactive":
+                action = from_field(f)
+                assert action is not None
+                action.add_to_parser(interactive_parser)
+                break
+        else:
+            raise ValueError("Expected to find an interactive field on the class.")
+        interactive_args, remaining_args = interactive_parser.parse_known_args(args)
 
-            actions = from_dataclass(cls)
+        actions = from_dataclass(cls)
 
-            if interactive_args.interactive:
-                raise RuntimeError("Did not import QT, cannot use module.")
-            parser = argparse.ArgumentParser(prog=prog)
-            add_arguments(parser, actions)
-            final_args = vars(parser.parse_args(remaining_args))
-            final_args["interactive"] = False
-            return build_dataclass_from_dict(cls, final_args)
+        if interactive_args.interactive:
+            raise RuntimeError("Did not import QT, cannot use module.")
+        parser = argparse.ArgumentParser(prog=prog)
+        add_arguments(parser, actions)
+        final_args = vars(parser.parse_args(remaining_args))
+        final_args["interactive"] = False
+        return build_dataclass_from_dict(cls, final_args)
 
 else:
 
@@ -542,48 +539,43 @@ else:
 
             self.close()
 
-        def launch(self, app: QtWidgets.QApplication) -> dict[str, Any] | None:
-            self.show()
-            self.raise_()
-            self.activateWindow()
-            app.exec()
-            return self.result_values
+    def _create_window(
+        prog: str,
+        actions: ActionList,
+        args: list[str],
+        exclude: list[str],
+    ) -> MainWindow:
+        window = MainWindow(prog)
 
-    class InteractiveBase:
-        @classmethod
-        def create_window(
-            cls,
-            prog: str,
-            actions: ActionList,
-            args: list[str],
-            exclude: list[str],
-        ) -> MainWindow:
-            window = MainWindow(prog)
+        parser = argparse.ArgumentParser(prog=prog)
+        exclude.append("interactive")
 
-            parser = argparse.ArgumentParser(prog=prog)
-            exclude.append("interactive")
+        for a in actions:
+            if a.dest in exclude:
+                continue
+            window.add_argument(a)
+            not_required_a = copy.copy(a)
+            not_required_a.required = False
+            not_required_a.add_to_parser(parser)
 
-            for a in actions:
-                if a.dest in exclude:
-                    continue
-                window.add_argument(a)
-                not_required_a = copy.copy(a)
-                not_required_a.required = False
-                not_required_a.add_to_parser(parser)
+        final_args = parser.parse_args(args)
 
-            final_args = parser.parse_args(args)
+        for k, v in vars(final_args).items():
+            window.set_value(k, v)
 
-            for k, v in vars(final_args).items():
-                window.set_value(k, v)
+        window.add_confirm_buttons()
+        return window
 
-            window.add_confirm_buttons()
-            return window
+    def _parse_interactive_qt(conn) -> Any:
+        try:
+            args_cls, args, prog, exclude = conn.recv()
 
-        @classmethod
-        def parse_interactive(
-            cls, prog: str, exclude: list[str] = [], args=None
-        ) -> Any:
-            args = args if args is not None else sys.argv[1:]
+            # This allows reconstructing the class if it is dynamic
+            if isinstance(args_cls, tuple):
+                cls = args_cls[0](*args_cls[1:])
+            else:
+                cls = args_cls
+
             interactive_parser = argparse.ArgumentParser(
                 "interactive_parser", add_help=False
             )
@@ -600,21 +592,77 @@ else:
             actions = from_dataclass(cls)
 
             if interactive_args.interactive:
-                app = QtWidgets.QApplication(sys.argv)
-                window = cls.create_window(prog, actions, remaining_args, exclude)
+                app = QtWidgets.QApplication([])
+                window = _create_window(prog, actions, remaining_args, exclude)
 
-                final_args = window.launch(app)
-                if final_args is None:
-                    print("Canceled")
-                    exit()
-                final_args["interactive"] = True
+                window.show()
+                window.raise_()
+                window.activateWindow()
+                app.exec()
 
+                final_args = window.result_values
+                if final_args is not None:
+                    final_args["interactive"] = True
+                    final_args = copy.deepcopy(final_args)
+
+                window.close()
+                del window
+                del app
             else:
                 parser = argparse.ArgumentParser(prog=prog)
                 add_arguments(parser, actions)
                 final_args = vars(parser.parse_args(remaining_args))
                 final_args["interactive"] = False
-            return build_dataclass_from_dict(cls, final_args)
+            conn.send(final_args)
+        finally:
+            conn.close()
+
+    def _run_with_qt_and_subprocess(function, *args) -> None | Any:
+        parent_conn, child_conn = mp.Pipe(duplex=True)
+        process = mp.Process(target=function, args=(child_conn,))
+        process.start()
+        child_conn.close()
+
+        parent_conn.send((*args,))
+        result = parent_conn.recv()
+        process.join()
+
+        return result
+
+    def parse_interactive_qt(
+        args_cls: type | tuple, prog: str, exclude: list[str] = [], args=None
+    ) -> Any:
+
+        args = args if args is not None else sys.argv[1:]
+
+        final_args = _run_with_qt_and_subprocess(
+            _parse_interactive_qt, args_cls, args, prog, exclude
+        )
+
+        if final_args is None:
+            logging.getLogger(__name__).info("Canceled")
+            sys.exit()
+
+        # This reconstructs the class if needs it.
+        if isinstance(args_cls, tuple):
+            new_cls = args_cls[0](*args_cls[1:])
+        else:
+            new_cls = args_cls
+
+        return build_dataclass_from_dict(new_cls, final_args)
+
+
+class InteractiveBase:
+    @classmethod
+    def parse_interactive(
+        cls,
+        prog: str,
+        exclude: list[str] = [],  # noqa: ARG003
+        args=None,
+    ) -> "InteractiveBase":
+        if not imported_qt:
+            return parse_interactive_no_qt(cls, prog, exclude, args)
+        return parse_interactive_qt(cls, prog, exclude, args)
 
 
 @dataclass
@@ -623,19 +671,17 @@ class InteractiveArgs(InteractiveBase):
         "--int",
         doc="If present will present the arguments interactively, instead of on the command line.",
         required=False,
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
     )
 
 
 @dataclass
 class NoInteractiveArgs(InteractiveBase):
     interactive: bool = arg_field(
-        "--no-int",
-        "--not-interactive",
-        "--cli",
-        "--no-interactive",
-        arg_type=ArgType.EXPLICIT_ONLY,
-        doc="If present will present the arguments on the console, instead of interactively.",
+        "--int",
+        doc="If present will present the arguments interactively, instead of on the command line.",
         required=False,
-        action="store_false",
+        action=argparse.BooleanOptionalAction,
+        default=True,
     )

@@ -13,6 +13,8 @@ from argsui import InteractiveArgs, from_dataclass
 try:
     from PySide6 import QtWidgets, QtCore
 
+    from argsui.interactive_args import _create_window
+
     def test_bool(qtbot):
 
         @dataclass
@@ -22,7 +24,7 @@ try:
 
         actions = from_dataclass(BoolOptions)
 
-        window = BoolOptions.create_window("test", actions, [], [])
+        window = _create_window("test", actions, [], [])
         qtbot.addWidget(window)
 
         assert window.layout().rowCount() == 2 + 1
@@ -47,7 +49,7 @@ try:
         assert window.result_values["store_true"] is False
         assert window.result_values["store_false"] is True
 
-        window = BoolOptions.create_window("test", actions, [], [])
+        window = _create_window("test", actions, [], [])
         qtbot.addWidget(window)
 
         assert window.layout().rowCount() == 2 + 1
@@ -82,7 +84,7 @@ try:
 
         actions = from_dataclass(BoolOptions)
 
-        window = BoolOptions.create_window("test", actions, [], [])
+        window = _create_window("test", actions, [], [])
         qtbot.addWidget(window)
 
         assert window.layout().rowCount() == 3 + 1
