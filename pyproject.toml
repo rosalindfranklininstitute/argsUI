@@ -11,7 +11,7 @@ authors = [
     { name = "McDougall", email = "Duncan.McDougall@rfi.ac.uk" }
 ]
 requires-python = ">=3.13"
-dependencies = [ ]
+dependencies = []
 license = "Apache-2.0"
 license-files = ["LICENSES/*"]
 
