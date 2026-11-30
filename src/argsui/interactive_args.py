@@ -12,6 +12,7 @@ from typing import Any, cast
 import logging
 import multiprocessing as mp
 
+from icecream import ic
 
 try:
     from PySide6 import QtGui, QtWidgets, QtCore
@@ -566,58 +567,66 @@ else:
         window.add_confirm_buttons()
         return window
 
-    def _parse_interactive_qt(conn) -> Any:
+    def _parse_interactive_qt(args_cls, args, prog, exclude) -> Any:
+
+        # This allows reconstructing the class if it is dynamic
+        if isinstance(args_cls, tuple):
+            cls = args_cls[0](*args_cls[1:])
+        else:
+            cls = args_cls
+
+        interactive_parser = argparse.ArgumentParser(
+            "interactive_parser", add_help=False
+        )
+        for f in fields(cls):
+            if f.name == "interactive":
+                action = from_field(f)
+                assert action is not None
+                action.add_to_parser(interactive_parser)
+                break
+        else:
+            raise ValueError("Expected to find an interactive field on the class.")
+        interactive_args, remaining_args = interactive_parser.parse_known_args(args)
+
+        actions = from_dataclass(cls)
+
+        if interactive_args.interactive:
+            app = QtWidgets.QApplication([])
+            window = _create_window(prog, actions, remaining_args, exclude)
+
+            window.show()
+            window.raise_()
+            window.activateWindow()
+            app.exec()
+
+            result_args = window.result_values
+            if result_args is None:
+                final_args = None
+            else:
+                result_args["interactive"] = True
+                final_args = copy.deepcopy(result_args)
+
+            del window
+            del app
+        else:
+            parser = argparse.ArgumentParser(prog=prog)
+            add_arguments(parser, actions)
+            final_args = vars(parser.parse_args(remaining_args))
+            final_args["interactive"] = False
+
+        return final_args
+
+    def _parse_with_subprocess(conn) -> Any:
         try:
             args_cls, args, prog, exclude = conn.recv()
 
-            # This allows reconstructing the class if it is dynamic
-            if isinstance(args_cls, tuple):
-                cls = args_cls[0](*args_cls[1:])
-            else:
-                cls = args_cls
+            final_args = _parse_interactive_qt(args_cls, args, prog, exclude)
 
-            interactive_parser = argparse.ArgumentParser(
-                "interactive_parser", add_help=False
-            )
-            for f in fields(cls):
-                if f.name == "interactive":
-                    action = from_field(f)
-                    assert action is not None
-                    action.add_to_parser(interactive_parser)
-                    break
-            else:
-                raise ValueError("Expected to find an interactive field on the class.")
-            interactive_args, remaining_args = interactive_parser.parse_known_args(args)
-
-            actions = from_dataclass(cls)
-
-            if interactive_args.interactive:
-                app = QtWidgets.QApplication([])
-                window = _create_window(prog, actions, remaining_args, exclude)
-
-                window.show()
-                window.raise_()
-                window.activateWindow()
-                app.exec()
-
-                final_args = window.result_values
-                if final_args is not None:
-                    final_args["interactive"] = True
-                    final_args = copy.deepcopy(final_args)
-
-                window.close()
-                del window
-                del app
-            else:
-                parser = argparse.ArgumentParser(prog=prog)
-                add_arguments(parser, actions)
-                final_args = vars(parser.parse_args(remaining_args))
-                final_args["interactive"] = False
             conn.send(final_args)
         finally:
             conn.close()
 
-    def _run_with_qt_and_subprocess(function, *args) -> None | Any:
+    def _run_with_subprocess(function, *args) -> None | Any:
         parent_conn, child_conn = mp.Pipe(duplex=True)
         process = mp.Process(target=function, args=(child_conn,))
         process.start()
@@ -630,14 +639,22 @@ else:
         return result
 
     def parse_interactive_qt(
-        args_cls: type | tuple, prog: str, exclude: list[str] = [], args=None
+        args_cls: type | tuple,
+        prog: str,
+        exclude: list[str] = [],
+        args=None,
+        subprocess_isolation=True,
     ) -> Any:
 
         args = args if args is not None else sys.argv[1:]
 
-        final_args = _run_with_qt_and_subprocess(
-            _parse_interactive_qt, args_cls, args, prog, exclude
-        )
+        if subprocess_isolation:
+            mp.freeze_support()
+            final_args = _run_with_subprocess(
+                _parse_with_subprocess, args_cls, args, prog, exclude
+            )
+        else:
+            final_args = _parse_interactive_qt(args_cls, args, prog, exclude)
 
         if final_args is None:
             logging.getLogger(__name__).info("Canceled")
@@ -659,10 +676,11 @@ class InteractiveBase:
         prog: str,
         exclude: list[str] = [],  # noqa: ARG003
         args=None,
+        subprocess_isolation=True,
     ) -> "InteractiveBase":
         if not imported_qt:
             return parse_interactive_no_qt(cls, prog, exclude, args)
-        return parse_interactive_qt(cls, prog, exclude, args)
+        return parse_interactive_qt(cls, prog, exclude, args, subprocess_isolation)
 
 
 @dataclass
