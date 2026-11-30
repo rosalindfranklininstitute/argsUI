@@ -15,10 +15,28 @@ import multiprocessing as mp
 from icecream import ic
 
 try:
-    from PySide6 import QtGui, QtWidgets, QtCore
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QDoubleValidator, QIntValidator, QValidator
+    from PySide6.QtWidgets import (
+        QWidget,
+        QGridLayout,
+        QLabel,
+        QLineEdit,
+        QPushButton,
+        QFileDialog,
+        QComboBox,
+        QCheckBox,
+        QHBoxLayout,
+        QSizePolicy,
+        QListWidget,
+        QListWidgetItem,
+        QMessageBox,
+        QApplication,
+    )
 
     imported_qt = True
-except ImportError:
+except ImportError as err:
+    print(err)
     logging.getLogger(__name__).warning(
         "Failed to import PySide6. InteractiveArgs will not work as expected"
     )
@@ -40,11 +58,18 @@ from .extra_types import DirPathType, FilePathType
 if not imported_qt:
 
     def parse_interactive_no_qt(
-        cls,
+        args_cls,
         prog: str,
         exclude: list[str] = [],  # noqa: ARG003
         args=None,
     ) -> "InteractiveBase":
+
+        # This allows reconstructing the class if it is dynamic
+        if isinstance(args_cls, tuple):
+            cls = args_cls[0](*args_cls[1:])
+        else:
+            cls = args_cls
+
         args = args if args is not None else sys.argv[1:]
         interactive_parser = argparse.ArgumentParser(
             "interactive_parser", add_help=False
@@ -72,12 +97,12 @@ if not imported_qt:
 else:
 
     class Option(ABC):
-        def __init__(self, name: str, doc: str, parent: QtWidgets.QWidget):
+        def __init__(self, name: str, doc: str, parent: QWidget):
             self.name = name
             self.parent = parent
 
         @abstractmethod
-        def get_parts(self) -> tuple[QtWidgets.QWidget, ...]:
+        def get_parts(self) -> tuple[QWidget, ...]:
             pass
 
         @abstractmethod
@@ -90,7 +115,7 @@ else:
 
         @abstractmethod
         def add_to_grid(
-            self, grid: QtWidgets.QGridLayout, row: int, column: int
+            self, grid: QGridLayout, row: int, column: int
         ) -> tuple[int, int]:
             pass
 
@@ -100,25 +125,25 @@ else:
             name,
             doc,
             path_type: FilePathType | DirPathType,
-            parent: QtWidgets.QWidget,
+            parent: QWidget,
         ):
             super().__init__(name, doc, parent)
 
             self.path_type = path_type
-            self.label = QtWidgets.QLabel(f"{self.name}:")
+            self.label = QLabel(f"{self.name}:")
             self.label.setToolTip(doc)
 
-            self.entry = QtWidgets.QLineEdit()
+            self.entry = QLineEdit()
             self.entry.setReadOnly(True)
             self.entry.setToolTip(doc)
 
-            self.button = QtWidgets.QPushButton("Browse...")
+            self.button = QPushButton("Browse...")
             self.button.setToolTip(doc)
 
             self.button.clicked.connect(self._browse)
             self.selected = False
 
-        def get_parts(self) -> tuple[QtWidgets.QWidget, ...]:
+        def get_parts(self) -> tuple[QWidget, ...]:
             return self.label, self.entry, self.button
 
         def value(self) -> Path | None:
@@ -130,7 +155,7 @@ else:
                 self.selected = len(str(value)) > 0
 
         def add_to_grid(
-            self, grid: QtWidgets.QGridLayout, row: int, column: int
+            self, grid: QGridLayout, row: int, column: int
         ) -> tuple[int, int]:
             grid.addWidget(self.label, row, column)
             grid.addWidget(self.entry, row + 1, column, 1, 2)
@@ -138,15 +163,15 @@ else:
             return (2, 3)
 
         def _browse(self) -> None:
-            dialog = QtWidgets.QFileDialog(self.parent, self.name)
+            dialog = QFileDialog(self.parent, self.name)
             if isinstance(self.path_type, FilePathType):
                 if self.path_type.must_exist:
-                    dialog.setFileMode(QtWidgets.QFileDialog.ExistingFile)
+                    dialog.setFileMode(QFileDialog.ExistingFile)
                 else:
-                    dialog.setFileMode(QtWidgets.QFileDialog.AnyFile)
+                    dialog.setFileMode(QFileDialog.AnyFile)
             else:
-                dialog.setFileMode(QtWidgets.QFileDialog.Directory)
-                dialog.setOptions(QtWidgets.QFileDialog.ShowDirsOnly)
+                dialog.setFileMode(QFileDialog.Directory)
+                dialog.setOptions(QFileDialog.ShowDirsOnly)
 
             if dialog.exec():
                 selected = dialog.selectedFiles()[0]
@@ -157,20 +182,20 @@ else:
             self.parent.raise_()
 
     class ChoicesOption(Option):
-        def __init__(self, name, doc, choices: list, parent: QtWidgets.QWidget):
+        def __init__(self, name, doc, choices: list, parent: QWidget):
             super().__init__(name, doc, parent)
 
             self.choices = choices
 
-            self.label = QtWidgets.QLabel(f"{self.name}:")
+            self.label = QLabel(f"{self.name}:")
             self.label.setToolTip(doc)
 
-            self.combo_box = QtWidgets.QComboBox()
+            self.combo_box = QComboBox()
             self.combo_box.addItems([str(c) for c in choices])
             self.combo_box.setCurrentIndex(0)
             self.combo_box.setToolTip(doc)
 
-        def get_parts(self) -> tuple[QtWidgets.QWidget, ...]:
+        def get_parts(self) -> tuple[QWidget, ...]:
             return self.label, self.combo_box
 
         def value(self) -> Any:
@@ -182,53 +207,53 @@ else:
                 self.combo_box.setCurrentIndex(inx)
 
         def add_to_grid(
-            self, grid: QtWidgets.QGridLayout, row: int, column: int
+            self, grid: QGridLayout, row: int, column: int
         ) -> tuple[int, int]:
             grid.addWidget(self.label, row, column)
             grid.addWidget(self.combo_box, row, column + 1)
             return (1, 2)
 
     class BoolOption(Option):
-        def __init__(self, name, doc, default: bool | None, parent: QtWidgets.QWidget):
+        def __init__(self, name, doc, default: bool | None, parent: QWidget):
             super().__init__(name, doc, parent)
 
-            self.check_box = QtWidgets.QCheckBox(f"{self.name}")
+            self.check_box = QCheckBox(f"{self.name}")
             if default is None:
                 self.check_box.setTristate(True)
             self.set_value(default)
             self.check_box.setToolTip(doc)
 
-        def get_parts(self) -> tuple[QtWidgets.QWidget, ...]:
+        def get_parts(self) -> tuple[QWidget, ...]:
             return (self.check_box,)
 
         def value(self) -> bool | None:
             match self.check_box.checkState():
-                case QtCore.Qt.Checked:
+                case Qt.Checked:
                     return True
-                case QtCore.Qt.Unchecked:
+                case Qt.Unchecked:
                     return False
-                case QtCore.Qt.PartiallyChecked:
+                case Qt.PartiallyChecked:
                     return None
 
         def set_value(self, value: bool | None) -> None:
             if value is None:
-                self.check_box.setCheckState(QtCore.Qt.PartiallyChecked)
+                self.check_box.setCheckState(Qt.PartiallyChecked)
             else:
                 self.check_box.setChecked(value)
 
         def add_to_grid(
-            self, grid: QtWidgets.QGridLayout, row: int, column: int
+            self, grid: QGridLayout, row: int, column: int
         ) -> tuple[int, int]:
             grid.addWidget(self.check_box, row, column, 1, 2)
             return (1, 2)
 
-    def add_validator_for_type(typ: type, entry: QtWidgets.QLineEdit) -> None:
+    def add_validator_for_type(typ: type, entry: QLineEdit) -> None:
         if typ is float:
-            validator = QtGui.QDoubleValidator(-1e12, 1e12, 12, entry)
-            validator.setNotation(QtGui.QDoubleValidator.ScientificNotation)
+            validator = QDoubleValidator(-1e12, 1e12, 12, entry)
+            validator.setNotation(QDoubleValidator.ScientificNotation)
             entry.setValidator(validator)
         elif typ is int:
-            validator = QtGui.QIntValidator(entry)
+            validator = QIntValidator(entry)
             entry.setValidator(validator)
         elif typ is str:
             pass
@@ -237,12 +262,12 @@ else:
 
     class InputOption(Option):
         def __init__(
-            self, name, doc, value_type: type, required: bool, parent: QtWidgets.QWidget
+            self, name, doc, value_type: type, required: bool, parent: QWidget
         ):
             super().__init__(name, doc, parent)
 
-            self.label = QtWidgets.QLabel(f"{self.name}:")
-            self.entry = QtWidgets.QLineEdit()
+            self.label = QLabel(f"{self.name}:")
+            self.entry = QLineEdit()
             self.value_type = value_type
             self.required = required
 
@@ -251,7 +276,7 @@ else:
 
             add_validator_for_type(value_type, self.entry)
 
-        def get_parts(self) -> tuple[QtWidgets.QWidget, ...]:
+        def get_parts(self) -> tuple[QWidget, ...]:
             return (self.label, self.entry)
 
         def value(self) -> float | int | str | None:
@@ -276,25 +301,23 @@ else:
                 self.entry.setText(str(value))
 
         def add_to_grid(
-            self, grid: QtWidgets.QGridLayout, row: int, column: int
+            self, grid: QGridLayout, row: int, column: int
         ) -> tuple[int, int]:
             grid.addWidget(self.label, row, column, 1, 1)
             grid.addWidget(self.entry, row, column + 1, 1, 1)
             return (1, 2)
 
-    class ItemWidget(QtWidgets.QWidget):
+    class ItemWidget(QWidget):
         def __init__(self, values: list, remove_callback):
             super().__init__()
             self.values = values
-            layout = QtWidgets.QHBoxLayout()
+            layout = QHBoxLayout()
             layout.setContentsMargins(4, 2, 4, 2)
-            self.labels = [QtWidgets.QLabel(str(text)) for text in self.values]
+            self.labels = [QLabel(str(text)) for text in self.values]
             for label in self.labels:
-                label.setSizePolicy(
-                    QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred
-                )
+                label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
                 layout.addWidget(label)
-            self.del_btn = QtWidgets.QPushButton("Delete")
+            self.del_btn = QPushButton("Delete")
             self.del_btn.setFixedWidth(70)
             layout.addWidget(self.del_btn)
             self.setLayout(layout)
@@ -307,27 +330,27 @@ else:
             doc,
             types: list[type],
             expected_height: int,
-            parent: QtWidgets.QWidget,
+            parent: QWidget,
         ):
             super().__init__(name, doc, parent)
 
             self.types = types
             self.expected_height = expected_height
-            self.input_layout = QtWidgets.QHBoxLayout()
-            self.label = QtWidgets.QLabel(f"{self.name}:")
+            self.input_layout = QHBoxLayout()
+            self.label = QLabel(f"{self.name}:")
             self.label.setToolTip(doc)
-            self.entries = [QtWidgets.QLineEdit() for v in self.types]
+            self.entries = [QLineEdit() for v in self.types]
             for entry, t in zip(self.entries, self.types, strict=True):
                 entry.setPlaceholderText("Type an item and press + or Enter")
                 entry.setToolTip(doc)
                 add_validator_for_type(t, entry)
                 self.input_layout.addWidget(entry)
-            self.add_button = QtWidgets.QPushButton("+")
+            self.add_button = QPushButton("+")
             self.add_button.setFixedWidth(30)
             self.add_button.setToolTip(f"Add {name}")
             self.input_layout.addWidget(self.add_button)
 
-            self.list_widget = QtWidgets.QListWidget()
+            self.list_widget = QListWidget()
             self.list_widget.setToolTip(doc)
 
             self.add_button.clicked.connect(self._add_item_from_entries)
@@ -359,13 +382,13 @@ else:
                 if validator := entry.validator():
                     valid &= (
                         validator.validate(str(value), 0)[0]
-                        == QtGui.QValidator.State.Acceptable
+                        == QValidator.State.Acceptable
                     )
             if not valid:
                 if raise_on_invalid:
                     raise ValueError("One of the values provided was invalid.")
                 return
-            item = QtWidgets.QListWidgetItem()
+            item = QListWidgetItem()
 
             def remove() -> None:
                 row = self.list_widget.row(item)
@@ -406,7 +429,7 @@ else:
             return values
 
         def add_to_grid(
-            self, grid: QtWidgets.QGridLayout, row: int, column: int
+            self, grid: QGridLayout, row: int, column: int
         ) -> tuple[int, int]:
             grid.addWidget(self.label, row, column)
             grid.addLayout(self.input_layout, row, column + 1, 1, len(self.types))
@@ -419,13 +442,13 @@ else:
             )
             return (self.expected_height + 1, len(self.types) + 1)
 
-    class MainWindow(QtWidgets.QWidget):
+    class MainWindow(QWidget):
         def __init__(self, prog: str):
             super().__init__()
             self.setWindowTitle("Select In/Out Directories and Colormap")
             self.setMinimumSize(600, 140)
 
-            self._layout = QtWidgets.QGridLayout(self)
+            self._layout = QGridLayout(self)
             self._layout.setContentsMargins(12, 12, 12, 12)
             self._layout.setHorizontalSpacing(8)
             self._layout.setVerticalSpacing(8)
@@ -490,12 +513,12 @@ else:
             self._actions[name][1].set_value(value)
 
         def add_confirm_buttons(self) -> None:
-            self.btn_ok = QtWidgets.QPushButton("OK")
-            self.btn_cancel = QtWidgets.QPushButton("Cancel")
+            self.btn_ok = QPushButton("OK")
+            self.btn_cancel = QPushButton("Cancel")
             self.btn_ok.clicked.connect(self.on_ok)
             self.btn_cancel.clicked.connect(self.close)
 
-            btn_hbox = QtWidgets.QHBoxLayout()
+            btn_hbox = QHBoxLayout()
             btn_hbox.addStretch()
             btn_hbox.addWidget(self.btn_ok)
             btn_hbox.addWidget(self.btn_cancel)
@@ -520,7 +543,7 @@ else:
                     [a.get_display_name() for a in missing_required_actions]
                 )
 
-                QtWidgets.QMessageBox.warning(
+                QMessageBox.warning(
                     self,
                     "Invalid",
                     f"Could not parse values for {unparsable_action_names}.",
@@ -532,7 +555,7 @@ else:
                     [a.get_display_name() for a in missing_required_actions]
                 )
 
-                QtWidgets.QMessageBox.warning(
+                QMessageBox.warning(
                     self, "Missing", f"Please give values for {missing_action_names}."
                 )
                 self.result_values = None
@@ -591,7 +614,7 @@ else:
         actions = from_dataclass(cls)
 
         if interactive_args.interactive:
-            app = QtWidgets.QApplication([])
+            app = QApplication([])
             window = _create_window(prog, actions, remaining_args, exclude)
 
             window.show()
