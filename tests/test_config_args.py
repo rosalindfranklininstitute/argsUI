@@ -142,7 +142,6 @@ def test_bool_optional(tmp_path_factory):
         """)
 
     dargs.add_arguments(parser, OptionalBool)
-    print(parser)
 
     args, config_dict = OptionalBool.parse_args(parser, ["--config", str(fn)])
     assert config_dict == dict(other=dict(z=12))

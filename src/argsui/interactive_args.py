@@ -36,7 +36,6 @@ try:
 
     imported_qt = True
 except ImportError as err:
-    print(err)
     logging.getLogger(__name__).warning(
         "Failed to import PySide6. InteractiveArgs will not work as expected"
     )

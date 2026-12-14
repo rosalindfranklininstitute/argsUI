@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields, make_dataclass
 from pathlib import Path
 from typing import Any
 import sys
+import logging
 
 from .args import ArgType, add_arguments, arg_field, from_dataclass, from_field
 from .config_args import ConfigFileArgs
@@ -16,6 +17,8 @@ from .extra_types import DirPathType
 from .interactive_args import InteractiveArgs, InteractiveBase, NoInteractiveArgs
 
 ProcessFunc = Callable[[Any, dict[str, Any]], None]
+
+logger = logging.getLogger(__name__)
 
 
 class FileDetails(ABC):
@@ -190,9 +193,9 @@ def process_bulk(
             (file_path, out_path, configs[0] if len(configs) > 0 else None)
         )
 
-    print("Found the following files to process:")
+    logger.info("Found the following files to process:")
     for ii, (in_path, _, _) in enumerate(file_sets):
-        print(f"  {ii + 1}: {in_path}")
+        logger.info(f"  {ii + 1}: {in_path}")
 
     # Load any main config or cli args into new_args
     new_args: list[str] = []
@@ -253,6 +256,5 @@ def process_bulk(
         class_args = args_class(**vars(parsed_args))
 
         # Process the file specified
-        print(f"Processing file {ii + 1}: {in_path}.")
+        logger.info(f"Processing file {ii + 1}/{len(file_sets)}: {in_path}.")
         process_func(class_args, partial_args.config)
-        print()
